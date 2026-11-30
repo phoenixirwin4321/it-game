@@ -43,9 +43,18 @@ class Weather:
     self.time_rounded_temporary = round(self.time/14.4) #this thing converts the time number into a number from 1-10 to make it easier to describe things
     self.time_temperature_modifiers = {1:-5,2:-2,3:1,4:3,5:5,6:4,7:2,8:0,9:-2,10:-3,}   #this is to calculate the change to the temperature for the time of day
     
-  def update(self):
+  def update(self, time):
     #this represents 10 minutes. How the weather changes over the course of 10 minutes!!!
-    self.time_rounded_temporary = round(self.time/14.4) #...
+    for i in range(time):
+      self.time_rounded_temporary = round(self.time/14.4) #...
+
+      if self.precipitation > 50*locations[player.location].weather[2]:
+        self.precipitation += random.uniform(-1.2, 1)
+      else:
+        self.precipitation += random.uniform(-1,1.2)
+
+      if random.random() < 0.011:
+        self.current_cloudiness = random.choice(list(self.cloudiness_modifiers.keys()))
     
   def calculate_air_temp(self):
     t_x = self.air_temperature
@@ -104,9 +113,8 @@ class Player:
     self.movement_penalty = 0
     
     self.status_effects = [] #various symptoms and illnesses and effects like wet, cold, shivering, zombie infection, food poisoning. As tuples with different meanings of the other sections of the tuple for each effect. Also contains nausea, cough, and the rest brooo
-    # (("wet", 3)) wetness has a minimum, caused by wet clothing, wet items on the extremities cause less than torso???
-    #(("cough", 4)) cough has a minimum, caused by the things causing it. Cough causes some penalties, reduces your mood, etc
-    # (("food poisoning", 5))  slowly goes down, causes nausea, abdominal pain, if it is serious it causes damage to your abdomen over time
+    # [["wet", 3]] wetness has a minimum, caused by wet clothing, wet items on the extremities cause less than torso???
+    #[["cough"], 4] cough has a minimum, caused by the things causing it. Cough causes some penalties, reduces your mood, etc
     self.limbs = dict(head = {"health":100, "skin":100, "bleeding":0, "germs":0, "pain":0}, 
                       thorax = {"health":100, "skin":100, "bleeding":0, "germs":0, "pain":0},
                       abdomen = {"health":100, "skin":100, "bleeding":0, "germs":0, "pain":0},
@@ -151,22 +159,52 @@ class Player:
       self.pain = t_x
     del t_x
     #-----------------------
-    self.stamina_max = avg(100, 100-self.calculate_penalty("movement"))
+    self.stamina_max = avg([100, 100-self.calculate_penalty("movement")])
 
 
 
   def set_status_effects(self):
-    """add new status effects, remove status effects that have expired"""
-    pass
+    """add new status effects, remove status effects that have expired."""
+    """IMPORTANT: Sweep through status effects to see which ones need to be removed. Status effects that need to be removed are ones where index 1
+    of the tuple is 0 (index 1 always means the level of the effect) Also some status effects need to be removed if nothing is causing them etc.
+    Basically, for each one that is like that, check to see if something is causing it (number in the caus hashmap is positive) else remove"""
+
+    #---------      set up causes for status effects that require a cause ()
+    causing = dict(dehydrated=0,starving=0) #used to clarify how many things are causing this
+    if between(self.thirst, 0,20):
+      causing["dehydrated"] += 1
+
+    #-------------  for each status effect that requires a cause, check if it is being caused 
+
+    if "dehydrated" in self.list_status_effects():
+      self.SetEffect("dehydrated", 1, causing["dehydrated"])
+    else:
+      self.status_effects.append(["dehydrated", causing["dehydrated"]])
+
+    #----------- now remove all of the effects that have nothing
+
+    new_list = self.status_effects[:]   #apparently this is better than .copy()
+    for effect in self.status_effects:
+      if effect[1] > 0:
+        new_list.append(effect)
+    self.status_effects = new_list[:]
+    del new_list  #maybe its just my inner C++ but this has to save memory right?
+      
+
+    
+
+
+
   def resolve_status_effects(self):
     """this one resolves the effects of status effects and their countdown etc"""
     #===============================================================================
     #energy boost status effect
-    if "energy boost" in list(self.list_status_effects()):    #if energy boost in status effects
-      if self.GetEffect("energy boost", 1) >0: #make sure it is above zero (name, COUNT) accesses the count in energy boost which slowly goes down
-        self.stamina_max = 110
-        self.energy += 10
-        self.status_effects[self.list_status_effects.index("energy boost")][1]
+    if self.effect("energy boost"):    #if energy boost in status effects
+      self.stamina_max = 110
+      self.energy += 10
+      self.status_effects[self.list_status_effects.index("energy boost")][1] #...
+    if self.effect("dehydrated"):
+      pass
        
   def change_dynamic_stats(self):
     #----------------             degrade hunger, thirst, wakefulness
@@ -175,6 +213,14 @@ class Player:
     self.wakefulness -= 0.05
     #---------------              stamina
     self.stamina += self.calculate_stamina_recovery()  #energy is determined by hunger, thirst and wakefulness. Ranges from 0-100 which translates to +1 to +8
+    #-------------                 temperature now approaches target temperature, by a scaled amount
+    scale = max(abs(self.target_temperature - self.temperature)//10, 1)
+    if self.target_temperature < self.temperature:
+      self.temperature -= scale
+    elif self.target_temperature > self.temperature:
+      self.temperature += scale
+    
+
 
     
   def resolve_wound_effects(self):
@@ -220,17 +266,23 @@ class Player:
         
   def calculate_stamina_recovery(self):
     """calculates by how much stamina should rise every turn"""
-    pass #...
+    #=========================================
+    integer = self.energy/(100/8)
+    return integer
   
   def GetEffect(self, effect, number):
     """allows you to access different positions in the tuple which represents any status effect in self.status_effects"""
-    return self.status_effects[self.list_status_effects.index(effect)][number]
+    return self.status_effects[self.list_status_effects().index(effect)][number]
+  
+  def SetEffect(self, effect, number, value):
+    self.status_effects[self.list_status_effects().index(effect)][number] = value
+
+  def effect(self, effect):
+    return effect in self.list_status_effects()
     
   def write_description(self):
     description = []
-    description.append("You are in good condition")
-    for item in self.items_worn:
-      description.append(f"you are wearing {item.description}")
+    description.append(f"hunger = {round(self.hunger)} \n thirst = {round(self.thirst)} \n temperature = {self.temperature}->{self.target_temperature} \n energy = {self.energy}")
     for item in description:
       print(item)
 
@@ -373,15 +425,55 @@ class Landmark:
     self.type = type
 
 def turnprint():
+  global action_result_text
+  cls()
+
   locations[player.location].write_description()
   print("\n---------------------------------")
   weather.write_description()
   print("\n---------------------------------")
   player.write_description()
-  print("\n---------------------------------") #...
+  print("\n---------------------------------")
+  print(action_result_text)
 
+def prompt_action():
+  action = input("What do you do? ")
+  return action
+
+def resolve_action(action):
+  match action:
+    case "north":
+      time = locations[player.location].direction["north"][1]
+      player.location = locations[player.location].direction["north"][0]
+      ret = f"You travel north to {locations[player.location].distant_description}"
+      
+    case "south":
+      time = locations[player.location].direction["south"][1]
+      player.location = locations[player.location].direction["south"][0]
+      ret = f"you travel south to {locations[player.location].distant_description}"
+      
+    case "wait":
+      ret = f"you wait"
+      time = 1
+    case _:
+      raise Exception()
+  return (ret, time)
+
+action_result_text = "You haven't done anything"
 def turn():
-  cls()
+  global action_result_text
+  turnprint()
+  action = prompt_action()
+  try:
+    action_results = resolve_action(action)
+  except:
+    turn()
+  action_result_text, time = action_results[0], action_results[1]
+  player.update_stats(time)
+  weather.update(time)
+  
+  
+
   #print player info and describe location and surroundings, landmarks and any animals, weather, environment, time of day, etc.
   #prompt the player for their action
   #parse the action. The effect on the player, inventory, structures and environment. And the amount of time it takes, and how noisy it is. Animals nearby can be startled and attack or run away.
@@ -425,6 +517,8 @@ running = True
 intro = "You wake up, you don't know how you got here, but you feel totally fine. You can't remember anything, not even your own name. The world is ending and the undead roam."
 
 print(intro, "\n *****")
-
-weather.update()
 turnprint()
+
+while running:
+  turn()
+  #time.sleep(0.1)

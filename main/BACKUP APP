@@ -1,0 +1,3 @@
+#BACKUP APP IN CASE I DON'T FINISH THE SURVIVAL ONE
+#this is a map generator, you can save and load apps
+import random
